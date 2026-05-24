@@ -102,6 +102,15 @@ function useIsDesktop() {
 
 function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2); }
 
+function migrateSections(tmpl) {
+  if (!tmpl) return [];
+  if (Array.isArray(tmpl.sections) && tmpl.sections.length > 0) return tmpl.sections;
+  if (Array.isArray(tmpl.items) && tmpl.items.length > 0) {
+    return [{ id: 'default', name: 'Items', items: tmpl.items.map(i => ({ libraryId: i.libraryId, par: i.bagPar || 1 })) }];
+  }
+  return [];
+}
+
 function parseBulkCSV(text) {
   text = text.replace(/^﻿/, '').replace(/^﻿/, '');
   function splitLine(line) {
@@ -693,6 +702,7 @@ function HomeView({ library, stock, locations, categories, navigate, onSaveStock
             <button onClick={() => navigate('orderreport')} style={{ ...btnS, padding: '7px 12px', fontSize: 12 }}>View report</button>
           </div>
         )}
+        <button onClick={() => navigate('bagcheck')} style={{ ...btnS, width: '100%', marginBottom: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>🎒 Bag Check</button>
         <button onClick={() => navigate('orderreport')} style={{ ...btnS, width: '100%', marginBottom: 20 }}>📋 Generate Order Report</button>
         {needsAttention.length > 0 ? (
           <>
@@ -2150,7 +2160,7 @@ function SettingsView({ library, stock, locations, categories, templates, naviga
         </>}
         {tab==='templates'&&<>
           {templates.length===0&&<EmptyState icon="📋" title="No templates yet" subtitle="Create a template to quickly populate new bags"/>}
-          {templates.map(tmpl=><div key={tmpl.id} onClick={()=>navigate('edittemplate',{templateId:tmpl.id})} style={{display:'flex',alignItems:'center',gap:12,padding:'12px 14px',background:'var(--color-bg)',border:'1px solid var(--color-border)',borderRadius:'var(--radius-lg)',marginBottom:8,cursor:'pointer'}}><div style={{flex:1}}><div style={{fontWeight:600,fontSize:14}}>{tmpl.name}</div><div style={{fontSize:12,color:'var(--color-text-secondary)',marginTop:2}}>{tmpl.items?.length||0} items</div></div><span style={{color:'var(--color-text-tertiary)',fontSize:18}}>›</span></div>)}
+          {templates.map(tmpl=>{const secs=migrateSections(tmpl);const totalItems=secs.reduce((s,sec)=>s+(sec.items?.length||0),0);return<div key={tmpl.id} onClick={()=>navigate('edittemplate',{templateId:tmpl.id})} style={{display:'flex',alignItems:'center',gap:12,padding:'12px 14px',background:'var(--color-bg)',border:'1px solid var(--color-border)',borderRadius:'var(--radius-lg)',marginBottom:8,cursor:'pointer'}}><div style={{flex:1}}><div style={{fontWeight:600,fontSize:14}}>{tmpl.name}</div><div style={{fontSize:12,color:'var(--color-text-secondary)',marginTop:2}}>{secs.length} section{secs.length!==1?'s':''} · {totalItems} items</div></div><span style={{color:'var(--color-text-tertiary)',fontSize:18}}>›</span></div>;})}
           <button onClick={()=>{const name=prompt('Template name:');if(!name)return;onSaveTemplates([...templates,{id:uid(),name,items:[]}]);}} style={{...btnS,width:'100%',marginTop:8}}>+ Add template</button>
         </>}
       </div>
@@ -2159,24 +2169,110 @@ function SettingsView({ library, stock, locations, categories, templates, naviga
 }
 
 function TemplateEditorView({ templateId, templates, library, categories, navigate, onSaveTemplates }) {
-  const tmpl=templates.find(t=>t.id===templateId);
-  const [items,setItems]=useState(tmpl?.items||[]);
-  const [search,setSearch]=useState('');
-  if(!tmpl)return null;
-  const q=search.trim().toLowerCase();
-  function save(){onSaveTemplates(templates.map(t=>t.id===templateId?{...t,items}:t));navigate('settings');}
-  return(
-    <div style={{paddingBottom:40}}>
-      <TopBar title={tmpl.name} onBack={()=>navigate('settings')} right={<button onClick={save} style={{...btnG,padding:'7px 14px',fontSize:13}}>Save</button>}/>
-      <div style={{padding:'0 20px'}}>
-        <SectionHeader title={`Items in template (${items.length})`}/>
-        {items.length===0&&<div style={{fontSize:13,color:'var(--color-text-tertiary)',textAlign:'center',padding:'1rem'}}>No items yet</div>}
-        {items.map(({libraryId,bagPar})=>{const item=library.find(d=>d.id===libraryId);if(!item)return null;const cat=categories.find(c=>c.id===item.category);return<div key={libraryId} style={{display:'flex',alignItems:'center',gap:10,padding:'9px 12px',background:'var(--color-bg)',border:'1px solid var(--color-border)',borderRadius:'var(--radius-md)',marginBottom:6}}><span style={{fontSize:16}}>{cat?.icon||'📦'}</span><span style={{flex:1,fontSize:13,fontWeight:500}}>{item.name}</span><div style={{display:'flex',alignItems:'center',gap:6}}><span style={{fontSize:11,color:'var(--color-text-tertiary)'}}>par:</span><input value={bagPar} onChange={e=>setItems(prev=>prev.map(i=>i.libraryId===libraryId?{...i,bagPar:parseInt(e.target.value)||1}:i))} type="number" min="1" style={{width:48,textAlign:'center',padding:'4px',fontSize:13}}/></div><button onClick={()=>setItems(prev=>prev.filter(i=>i.libraryId!==libraryId))} style={{background:'none',border:'none',cursor:'pointer',color:'var(--color-danger-text)',fontSize:18,lineHeight:1}}>×</button></div>;})}
-        <div style={{marginTop:16}}>
-          <SectionHeader title="Add from library"/>
-          <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search library..." style={{marginBottom:10}}/>
-          {library.filter(i=>i.status!=='inactive').filter(i=>!q||i.name.toLowerCase().includes(q)).filter(i=>!items.find(t=>t.libraryId===i.id)).map(item=>{const cat=categories.find(c=>c.id===item.category);return<div key={item.id} onClick={()=>setItems(prev=>[...prev,{libraryId:item.id,bagPar:1}])} style={{display:'flex',alignItems:'center',gap:10,padding:'9px 12px',background:'var(--color-bg-secondary)',border:'1px solid var(--color-border)',borderRadius:'var(--radius-md)',marginBottom:6,cursor:'pointer'}}><span style={{fontSize:16}}>{cat?.icon||'📦'}</span><span style={{flex:1,fontSize:13}}>{item.name}</span><span style={{fontSize:18,color:'var(--color-text-tertiary)'}}>+</span></div>;})}
-        </div>
+  const tmpl = templates.find(t => t.id === templateId);
+  const [sections, setSections] = useState(() => migrateSections(tmpl));
+  const [expandedSec, setExpandedSec] = useState(null);
+  const [addingTo, setAddingTo] = useState(null);
+  const [search, setSearch] = useState('');
+  if (!tmpl) return null;
+  const q = search.trim().toLowerCase();
+
+  function save() {
+    onSaveTemplates(templates.map(t => t.id === templateId ? { ...t, sections, items: undefined } : t));
+    navigate('settings');
+  }
+  function addSection() {
+    const name = prompt('Section / compartment name:');
+    if (!name) return;
+    const id = uid();
+    setSections(prev => [...prev, { id, name, items: [] }]);
+    setExpandedSec(id);
+  }
+  function renameSection(sId) {
+    const sec = sections.find(s => s.id === sId);
+    const name = prompt('Rename section:', sec.name);
+    if (name) setSections(prev => prev.map(s => s.id === sId ? { ...s, name } : s));
+  }
+  function removeSection(sId) {
+    if (!window.confirm('Remove this section and all its items?')) return;
+    setSections(prev => prev.filter(s => s.id !== sId));
+    if (expandedSec === sId) setExpandedSec(null);
+  }
+  function addItem(sId, libraryId) {
+    setSections(prev => prev.map(s => s.id === sId ? { ...s, items: [...(s.items || []), { libraryId, par: 1 }] } : s));
+    setSearch('');
+  }
+  function removeItem(sId, libraryId) {
+    setSections(prev => prev.map(s => s.id === sId ? { ...s, items: (s.items || []).filter(i => i.libraryId !== libraryId) } : s));
+  }
+  function setPar(sId, libraryId, val) {
+    setSections(prev => prev.map(s => s.id === sId ? { ...s, items: (s.items || []).map(i => i.libraryId === libraryId ? { ...i, par: parseInt(val) || 1 } : i) } : s));
+  }
+
+  return (
+    <div style={{ paddingBottom: 40 }}>
+      <TopBar title={tmpl.name} onBack={() => navigate('settings')} right={<button onClick={save} style={{ ...btnG, padding: '7px 14px', fontSize: 13 }}>Save</button>} />
+      <div style={{ padding: '0 20px' }}>
+        <SectionHeader title={`${sections.length} compartment${sections.length !== 1 ? 's' : ''}`} right={<button onClick={addSection} style={{ ...btnS, padding: '5px 12px', fontSize: 12 }}>+ Add compartment</button>} />
+        {sections.length === 0 && <div style={{ fontSize: 13, color: 'var(--color-text-tertiary)', textAlign: 'center', padding: '2rem 1rem' }}>No compartments yet — add one for each section of the bag (e.g. "Main Pouch", "Medication Box")</div>}
+        {sections.map(sec => {
+          const isOpen = expandedSec === sec.id;
+          const isAdding = addingTo === sec.id;
+          const alreadyIn = new Set((sec.items || []).map(i => i.libraryId));
+          return (
+            <div key={sec.id} style={{ marginBottom: 8, border: '1px solid var(--color-border)', borderRadius: 'var(--radius-lg)', overflow: 'hidden' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '11px 14px', background: 'var(--color-bg-secondary)', cursor: 'pointer' }} onClick={() => setExpandedSec(isOpen ? null : sec.id)}>
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontWeight: 600, fontSize: 14 }}>{sec.name}</div>
+                  <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)', marginTop: 2 }}>{sec.items?.length || 0} items</div>
+                </div>
+                <button onClick={e => { e.stopPropagation(); renameSection(sec.id); }} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-tertiary)', fontSize: 12, fontFamily: 'var(--font)', padding: '4px 6px' }}>Rename</button>
+                <button onClick={e => { e.stopPropagation(); removeSection(sec.id); }} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-danger-text)', fontSize: 12, fontFamily: 'var(--font)', padding: '4px 6px' }}>Delete</button>
+                <span style={{ color: 'var(--color-text-tertiary)', fontSize: 12, marginLeft: 4 }}>{isOpen ? '▲' : '▼'}</span>
+              </div>
+              {isOpen && (
+                <div style={{ padding: '10px 14px', background: 'var(--color-bg)' }}>
+                  {(sec.items || []).length === 0 && !isAdding && <div style={{ fontSize: 12, color: 'var(--color-text-tertiary)', marginBottom: 8 }}>No items — add from library below</div>}
+                  {(sec.items || []).map(({ libraryId, par }) => {
+                    const item = library.find(d => d.id === libraryId);
+                    if (!item) return null;
+                    const cat = categories.find(c => c.id === item.category);
+                    return (
+                      <div key={libraryId} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 0', borderBottom: '1px solid var(--color-border)' }}>
+                        <span style={{ fontSize: 14 }}>{cat?.icon || '📦'}</span>
+                        <span style={{ flex: 1, fontSize: 13, fontWeight: 500 }}>{item.name}</span>
+                        <span style={{ fontSize: 11, color: 'var(--color-text-tertiary)' }}>par:</span>
+                        <input value={par} onChange={e => setPar(sec.id, libraryId, e.target.value)} type="number" min="1" style={{ width: 48, textAlign: 'center', padding: '4px', fontSize: 13 }} />
+                        <button onClick={() => removeItem(sec.id, libraryId)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-danger-text)', fontSize: 18, lineHeight: 1 }}>×</button>
+                      </div>
+                    );
+                  })}
+                  {!isAdding ? (
+                    <button onClick={() => { setAddingTo(sec.id); setSearch(''); }} style={{ ...btnS, marginTop: 10, padding: '7px 14px', fontSize: 12, width: '100%' }}>+ Add item from library</button>
+                  ) : (
+                    <div style={{ marginTop: 10 }}>
+                      <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search library..." autoFocus style={{ marginBottom: 8 }} />
+                      <div style={{ maxHeight: 220, overflowY: 'auto' }}>
+                        {library.filter(i => i.status !== 'inactive').filter(i => !q || i.name.toLowerCase().includes(q)).filter(i => !alreadyIn.has(i.id)).map(item => {
+                          const cat = categories.find(c => c.id === item.category);
+                          return (
+                            <div key={item.id} onClick={() => addItem(sec.id, item.id)} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', background: 'var(--color-bg-secondary)', borderRadius: 'var(--radius-sm)', marginBottom: 4, cursor: 'pointer' }}>
+                              <span style={{ fontSize: 14 }}>{cat?.icon || '📦'}</span>
+                              <span style={{ flex: 1, fontSize: 13 }}>{item.name}</span>
+                              <span style={{ fontSize: 16, color: 'var(--color-text-tertiary)' }}>+</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <button onClick={() => { setAddingTo(null); setSearch(''); }} style={{ ...btnS, marginTop: 8, padding: '6px 12px', fontSize: 12 }}>Done adding</button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+        <button onClick={addSection} style={{ ...btnS, width: '100%', marginTop: 8 }}>+ Add compartment</button>
       </div>
     </div>
   );
@@ -2632,6 +2728,307 @@ function ReviewPendingItemView({ pendingId, pending, library, stock, locations, 
   );
 }
 
+function BagCheckView({ locations, templates, stock, library, navigate, onSaveLocations }) {
+  const [assignModal, setAssignModal] = useState(null);
+  const bags = locations.filter(l => l.type === 'bag' || l.type === 'cart');
+
+  function assignTemplate(locationId, templateId) {
+    onSaveLocations(locations.map(l => l.id === locationId ? { ...l, templateId } : l));
+    setAssignModal(null);
+  }
+
+  return (
+    <div style={{ paddingBottom: 20 }}>
+      <TopBar title="Bag Check" subtitle="Walk through a bag and generate a pull list" />
+      <div style={{ padding: '0 20px' }}>
+        {bags.length === 0 && <EmptyState icon="🎒" title="No bags found" subtitle="Add bag-type locations in Settings to get started" />}
+        {bags.map(bag => {
+          const tmpl = templates.find(t => t.id === bag.templateId);
+          const secs = migrateSections(tmpl);
+          const totalPar = secs.flatMap(s => s.items || []).reduce((sum, i) => sum + (i.par || 1), 0);
+          return (
+            <div key={bag.id} style={{ padding: '13px 14px', background: 'var(--color-bg)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-lg)', marginBottom: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+                <span style={{ fontSize: 22 }}>{bag.icon}</span>
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontWeight: 600, fontSize: 15 }}>{bag.name}</div>
+                  {tmpl ? (
+                    <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', marginTop: 1 }}>{tmpl.name} · {secs.length} compartment{secs.length !== 1 ? 's' : ''} · {totalPar} items at par</div>
+                  ) : (
+                    <div style={{ fontSize: 12, color: 'var(--color-text-tertiary)', marginTop: 1 }}>No template assigned</div>
+                  )}
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                {tmpl ? (
+                  <button onClick={() => navigate('bagchecksession', { locationId: bag.id, templateId: tmpl.id })} style={{ ...btnG, flex: 1, padding: '9px', fontSize: 13 }}>Start Check</button>
+                ) : (
+                  <button onClick={() => setAssignModal(bag.id)} style={{ ...btnS, flex: 1, padding: '9px', fontSize: 13 }}>Assign Template</button>
+                )}
+                {tmpl && <button onClick={() => setAssignModal(bag.id)} style={{ ...btnS, padding: '9px 14px', fontSize: 12 }}>Change</button>}
+              </div>
+            </div>
+          );
+        })}
+        {templates.length === 0 && bags.length > 0 && (
+          <div style={{ padding: '12px 14px', background: 'var(--color-warning-bg)', border: '1px solid var(--color-warning-border)', borderRadius: 'var(--radius-lg)', marginTop: 4, fontSize: 13, color: 'var(--color-warning-text)' }}>
+            No templates yet — go to Settings → Templates to create one for your bag type
+          </div>
+        )}
+      </div>
+      {assignModal && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'flex-end', zIndex: 200 }}>
+          <div style={{ width: '100%', maxWidth: 680, margin: '0 auto', background: 'var(--color-bg)', borderRadius: '20px 20px 0 0', padding: '24px 20px 36px' }}>
+            <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 16 }}>Select Template</div>
+            {templates.length === 0 && <div style={{ fontSize: 13, color: 'var(--color-text-secondary)', marginBottom: 16 }}>No templates yet — create one in Settings → Templates</div>}
+            {templates.map(t => {
+              const secs = migrateSections(t);
+              return (
+                <button key={t.id} onClick={() => assignTemplate(assignModal, t.id)} style={{ display: 'block', width: '100%', padding: '12px 14px', marginBottom: 8, background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-lg)', cursor: 'pointer', textAlign: 'left', fontFamily: 'var(--font)', fontSize: 14, fontWeight: 600, color: 'var(--color-text)' }}>
+                  {t.name}
+                  <div style={{ fontSize: 11, color: 'var(--color-text-secondary)', fontWeight: 400, marginTop: 2 }}>{secs.length} compartment{secs.length !== 1 ? 's' : ''}</div>
+                </button>
+              );
+            })}
+            <button onClick={() => setAssignModal(null)} style={{ ...btnS, width: '100%', marginTop: 4 }}>Cancel</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function BagCheckSessionView({ locationId, templateId, locations, templates, library, categories, navigate }) {
+  const location = locations.find(l => l.id === locationId);
+  const template = templates.find(t => t.id === templateId);
+  const sections = migrateSections(template);
+  const [sectionIdx, setSectionIdx] = useState(0);
+  const [findings, setFindings] = useState({});
+
+  function setFinding(libraryId, field, value) {
+    setFindings(prev => ({ ...prev, [libraryId]: { ...(prev[libraryId] || {}), [field]: value } }));
+  }
+
+  if (!location || !template || sections.length === 0) {
+    return (
+      <div style={{ paddingBottom: 20 }}>
+        <TopBar title="Bag Check" onBack={() => navigate('bagcheck')} />
+        <div style={{ padding: '20px', textAlign: 'center', color: 'var(--color-text-secondary)', fontSize: 14 }}>
+          Template has no compartments — add some in Settings → Templates first.
+        </div>
+      </div>
+    );
+  }
+
+  const section = sections[sectionIdx];
+  const isLastSection = sectionIdx === sections.length - 1;
+  const totalItems = sections.reduce((s, sec) => s + (sec.items?.length || 0), 0);
+  const checkedCount = Object.keys(findings).length;
+
+  function goNext() {
+    if (!isLastSection) {
+      setSectionIdx(i => i + 1);
+      window.scrollTo(0, 0);
+    } else {
+      navigate('bagcheckresult', { locationId, templateId, findings, sectionsSnapshot: sections });
+    }
+  }
+
+  function goPrev() {
+    if (sectionIdx > 0) { setSectionIdx(i => i - 1); window.scrollTo(0, 0); }
+    else navigate('bagcheck');
+  }
+
+  return (
+    <div style={{ paddingBottom: 20 }}>
+      <div style={{ padding: '16px 20px 0', display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 }}>
+        <button onClick={goPrev} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-secondary)', fontSize: 14, fontFamily: 'var(--font)', padding: '0 12px 0 0', flexShrink: 0 }}>
+          ← {sectionIdx > 0 ? 'Back' : 'Exit'}
+        </button>
+        <div style={{ flex: 1 }}>
+          <div style={{ fontSize: 17, fontWeight: 700 }}>{location.name}</div>
+          <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)', marginTop: 1 }}>Compartment {sectionIdx + 1} of {sections.length} · {checkedCount}/{totalItems} items entered</div>
+        </div>
+      </div>
+      <div style={{ height: 3, background: 'var(--color-border)', margin: '8px 20px 0' }}>
+        <div style={{ height: '100%', background: '#1d6b3a', width: `${(sectionIdx / sections.length) * 100}%`, transition: 'width 0.3s', borderRadius: 2 }} />
+      </div>
+      <div style={{ padding: '14px 20px 0' }}>
+        <div style={{ padding: '10px 14px', background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)', marginBottom: 14 }}>
+          <div style={{ fontSize: 13, fontWeight: 700 }}>{section.name}</div>
+          <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)', marginTop: 2 }}>{section.items?.length || 0} items in this compartment</div>
+        </div>
+        {(section.items || []).length === 0 && (
+          <div style={{ fontSize: 13, color: 'var(--color-text-tertiary)', textAlign: 'center', padding: '1rem' }}>No items in this compartment</div>
+        )}
+        {(section.items || []).map(({ libraryId, par }) => {
+          const item = library.find(d => d.id === libraryId);
+          if (!item) return null;
+          const cat = categories.find(c => c.id === item.category);
+          const found = findings[libraryId] || {};
+          const qtyNum = parseInt(found.qty);
+          const hasQty = found.qty !== undefined && found.qty !== '';
+          const short = hasQty ? par - (qtyNum || 0) : null;
+          const borderColor = hasQty && short <= 0 ? 'var(--color-success-border)' : hasQty && short > 0 ? 'var(--color-danger-border)' : 'var(--color-border)';
+          return (
+            <div key={libraryId} style={{ padding: '12px 14px', background: 'var(--color-bg)', border: `1px solid ${borderColor}`, borderRadius: 'var(--radius-lg)', marginBottom: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginBottom: 10 }}>
+                <span style={{ fontSize: 18, flexShrink: 0 }}>{cat?.icon || '📦'}</span>
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontWeight: 600, fontSize: 14 }}>{item.name}</div>
+                  <div style={{ fontSize: 11, color: 'var(--color-text-secondary)', marginTop: 1 }}>Par: {par}</div>
+                </div>
+                {hasQty && (
+                  <div style={{ fontSize: 12, fontWeight: 700, color: short > 0 ? 'var(--color-danger-text)' : 'var(--color-success-text)', flexShrink: 0 }}>
+                    {short > 0 ? `Need ${short}` : '✓ OK'}
+                  </div>
+                )}
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: 10, fontWeight: 700, color: 'var(--color-text-tertiary)', marginBottom: 4, letterSpacing: '0.05em' }}>QTY FOUND</label>
+                  <input type="number" min="0" value={found.qty || ''} onChange={e => setFinding(libraryId, 'qty', e.target.value)} placeholder="0" inputMode="numeric" style={{ width: '100%', textAlign: 'center', fontWeight: 700, fontSize: 18 }} />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: 10, fontWeight: 700, color: 'var(--color-text-tertiary)', marginBottom: 4, letterSpacing: '0.05em' }}>EXPIRATION</label>
+                  <input value={found.exp || ''} onChange={e => setFinding(libraryId, 'exp', e.target.value)} placeholder="MM/YYYY or none" style={{ width: '100%', textAlign: 'center', fontSize: 13 }} />
+                </div>
+              </div>
+            </div>
+          );
+        })}
+        <button onClick={goNext} style={{ ...btnG, width: '100%', fontSize: 15, padding: '13px', marginTop: 4 }}>
+          {isLastSection ? '✓ Complete Check' : `Next: ${sections[sectionIdx + 1]?.name || 'Next'} →`}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function BagCheckResultView({ locationId, templateId, findings, sectionsSnapshot, locations, library, categories, stock, navigate, onSaveStock }) {
+  const location = locations.find(l => l.id === locationId);
+  const [committing, setCommitting] = useState(false);
+  const [done, setDone] = useState(false);
+  const sections = sectionsSnapshot || [];
+  const active = stock.filter(s => s.status === 'active');
+  const supplyStock = active.filter(s => s.locationId === 'supply-room');
+
+  const itemAnalysis = sections.flatMap(sec =>
+    (sec.items || []).map(({ libraryId, par }) => {
+      const item = library.find(d => d.id === libraryId);
+      const f = findings?.[libraryId] || {};
+      const found = parseInt(f.qty) || 0;
+      const needed = Math.max(0, par - found);
+      const inSupply = supplyStock
+        .filter(s => s.libraryId === libraryId)
+        .sort((a, b) => {
+          if (a.expiration === 'NA' && b.expiration === 'NA') return 0;
+          if (a.expiration === 'NA') return 1;
+          if (b.expiration === 'NA') return -1;
+          const da = parseExp(a.expiration), db = parseExp(b.expiration);
+          if (!da && !db) return 0; if (!da) return 1; if (!db) return -1;
+          return da - db;
+        });
+      const toMove = inSupply.slice(0, needed);
+      return { item, libraryId, par, found, needed, availableCount: inSupply.length, toMove, sectionName: sec.name, exp: f.exp };
+    })
+  );
+
+  const needPull = itemAnalysis.filter(a => a.needed > 0);
+  const atPar = itemAnalysis.filter(a => a.needed === 0);
+  const totalUnits = needPull.reduce((s, a) => s + a.toMove.length, 0);
+
+  async function commitPull() {
+    setCommitting(true);
+    const toMoveIds = new Set(needPull.flatMap(a => a.toMove.map(s => s.id)));
+    await onSaveStock(stock.map(s => toMoveIds.has(s.id) ? { ...s, locationId } : s));
+    setCommitting(false);
+    setDone(true);
+  }
+
+  if (done) {
+    return (
+      <div style={{ paddingBottom: 20 }}>
+        <TopBar title="Check Complete" onBack={() => navigate('bagcheck')} />
+        <div style={{ textAlign: 'center', padding: '4rem 2rem' }}>
+          <div style={{ fontSize: 52, marginBottom: 16 }}>✅</div>
+          <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 8 }}>{location?.name} restocked</div>
+          <div style={{ fontSize: 14, color: 'var(--color-text-secondary)', marginBottom: 24 }}>{totalUnits} unit{totalUnits !== 1 ? 's' : ''} moved from supply room</div>
+          <button onClick={() => navigate('bagcheck')} style={{ ...btnP, padding: '12px 28px' }}>Back to Bag Check</button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ paddingBottom: 20 }}>
+      <TopBar title="Check Complete" subtitle={location?.name} onBack={() => navigate('bagcheck')} />
+      <div style={{ padding: '0 20px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 20 }}>
+          <div style={{ padding: '12px', background: 'var(--color-success-bg)', border: '1px solid var(--color-success-border)', borderRadius: 'var(--radius-md)', textAlign: 'center' }}>
+            <div style={{ fontSize: 26, fontWeight: 700, color: 'var(--color-success-text)' }}>{atPar.length}</div>
+            <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--color-success-text)', letterSpacing: '0.05em' }}>AT PAR</div>
+          </div>
+          <div style={{ padding: '12px', background: needPull.length > 0 ? 'var(--color-danger-bg)' : 'var(--color-success-bg)', border: `1px solid ${needPull.length > 0 ? 'var(--color-danger-border)' : 'var(--color-success-border)'}`, borderRadius: 'var(--radius-md)', textAlign: 'center' }}>
+            <div style={{ fontSize: 26, fontWeight: 700, color: needPull.length > 0 ? 'var(--color-danger-text)' : 'var(--color-success-text)' }}>{needPull.length}</div>
+            <div style={{ fontSize: 10, fontWeight: 700, color: needPull.length > 0 ? 'var(--color-danger-text)' : 'var(--color-success-text)', letterSpacing: '0.05em' }}>NEED PULL</div>
+          </div>
+        </div>
+
+        {needPull.length === 0 ? (
+          <div style={{ textAlign: 'center', padding: '2rem' }}>
+            <div style={{ fontSize: 36, marginBottom: 8 }}>✅</div>
+            <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--color-success-text)' }}>All items at par — nothing to pull</div>
+            <button onClick={() => navigate('bagcheck')} style={{ ...btnS, marginTop: 20, padding: '10px 28px' }}>Done</button>
+          </div>
+        ) : (
+          <>
+            <SectionHeader title={`Pull List — ${totalUnits} unit${totalUnits !== 1 ? 's' : ''} from Supply Room`} />
+            {needPull.map(({ item, par, found, needed, availableCount, toMove, sectionName }) => {
+              if (!item) return null;
+              const cat = categories.find(c => c.id === item.category);
+              const shortage = needed - toMove.length;
+              return (
+                <div key={item.id} style={{ padding: '12px 14px', background: 'var(--color-bg)', border: `1px solid ${shortage > 0 ? 'var(--color-warning-border)' : 'var(--color-danger-border)'}`, borderRadius: 'var(--radius-lg)', marginBottom: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginBottom: toMove.length > 0 ? 8 : 0 }}>
+                    <span style={{ fontSize: 18, flexShrink: 0 }}>{cat?.icon || '📦'}</span>
+                    <div style={{ flex: 1 }}>
+                      <div style={{ fontWeight: 600, fontSize: 14 }}>{item.name}</div>
+                      <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)', marginTop: 1 }}>{sectionName}</div>
+                    </div>
+                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                      <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--color-danger-text)' }}>Pull {toMove.length}</div>
+                      <div style={{ fontSize: 10, color: 'var(--color-text-tertiary)', marginTop: 1 }}>have {found} · par {par}</div>
+                    </div>
+                  </div>
+                  {toMove.map((s, i) => {
+                    const st = getStatus(s.expiration);
+                    return (
+                      <div key={s.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 0', borderTop: '1px solid var(--color-border)' }}>
+                        <span style={{ fontSize: 12, fontFamily: 'var(--font-mono)', color: 'var(--color-text-secondary)' }}>Unit {i + 1} · {s.expiration === 'NA' ? 'N/A' : s.expiration || '—'}</span>
+                        <Badge type={st.type} label={st.label} />
+                      </div>
+                    );
+                  })}
+                  {shortage > 0 && (
+                    <div style={{ marginTop: 8, padding: '6px 10px', background: 'var(--color-warning-bg)', borderRadius: 'var(--radius-sm)', fontSize: 12, color: 'var(--color-warning-text)' }}>
+                      ⚠ Only {availableCount} in supply — still short {shortage} after pull
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            <button onClick={commitPull} disabled={committing || totalUnits === 0} style={{ ...btnG, width: '100%', marginTop: 8, padding: '13px', fontSize: 15, opacity: committing || totalUnits === 0 ? 0.6 : 1 }}>
+              {committing ? 'Moving stock...' : `Commit Pull — Move ${totalUnits} unit${totalUnits !== 1 ? 's' : ''} to ${location?.name}`}
+            </button>
+            <button onClick={() => navigate('bagcheck')} style={{ ...btnS, width: '100%', marginTop: 8 }}>Skip — record check only</button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function BottomNav({ view, navigate, isDesktop, pendingCount }) {
   const tabs=[{id:'home',icon:'🏠',label:'Home'},{id:isDesktop?'map':'locations',icon:'📍',label:'Locations'},{id:'inventory',icon:'📋',label:'Inventory'},{id:'library',icon:'📦',label:'Library'}];
   return(
@@ -2791,6 +3188,9 @@ export default function App() {
       {view==='orderreport'    &&<OrderReportView {...sharedProps}/>}
       {view==='settings'       &&<SettingsView {...sharedProps} onSaveLocations={saveLocations} onSaveCategories={saveCategories} onSaveTemplates={saveTemplates} onSaveStock={saveStock}/>}
       {view==='edittemplate'   &&<TemplateEditorView {...sharedProps} templateId={params.templateId} onSaveTemplates={saveTemplates}/>}
+      {view==='bagcheck'       &&<BagCheckView {...sharedProps} onSaveLocations={saveLocations}/>}
+      {view==='bagchecksession'&&<BagCheckSessionView {...sharedProps} locationId={params.locationId} templateId={params.templateId}/>}
+      {view==='bagcheckresult' &&<BagCheckResultView {...sharedProps} locationId={params.locationId} templateId={params.templateId} findings={params.findings} sectionsSnapshot={params.sectionsSnapshot} onSaveStock={saveStock}/>}
       <BottomNav view={view} navigate={navigate} isDesktop={isDesktop} pendingCount={pendingCount}/>
     </div>
   );
