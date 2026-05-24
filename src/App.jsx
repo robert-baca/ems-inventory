@@ -102,6 +102,94 @@ function useIsDesktop() {
 
 function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2); }
 
+function parseBulkCSV(text) {
+  text = text.replace(/^﻿/, '').replace(/^﻿/, '');
+  function splitLine(line) {
+    const cols = []; let i = 0;
+    while (i <= line.length) {
+      if (i === line.length) { cols.push(''); break; }
+      if (line[i] === '"') {
+        let j = i + 1, val = '';
+        while (j < line.length) {
+          if (line[j] === '"' && line[j+1] === '"') { val += '"'; j += 2; }
+          else if (line[j] === '"') { j++; break; }
+          else { val += line[j++]; }
+        }
+        cols.push(val.trim());
+        while (j < line.length && line[j] !== ',') j++;
+        i = j + 1;
+      } else {
+        const end = line.indexOf(',', i);
+        if (end < 0) { cols.push(line.slice(i).trim()); break; }
+        cols.push(line.slice(i, end).trim()); i = end + 1;
+      }
+    }
+    return cols;
+  }
+  const lines = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim().split('\n');
+  if (lines.length < 2) return { rows: [], colInfo: {} };
+  let itemRowIdx = -1, itemIdx = -1;
+  for (let r = 0; r < Math.min(10, lines.length); r++) {
+    const cols = splitLine(lines[r]).map(x => x.trim());
+    const idx = cols.findIndex(h => /^item$/i.test(h));
+    if (idx >= 0) { itemRowIdx = r; itemIdx = idx; break; }
+  }
+  if (itemRowIdx < 0) return { rows: [], colInfo: {} };
+  let sfotIdx = -1, hhaIdx = -1, qtyIdx = -1, expIdx = -1, lotIdx = -1, lastHeaderRow = itemRowIdx;
+  for (let r = itemRowIdx; r < Math.min(itemRowIdx + 4, lines.length); r++) {
+    const cols = splitLine(lines[r]).map(x => x.trim());
+    let found = false;
+    cols.forEach((h, i) => {
+      if (/sfot/i.test(h)) { sfotIdx = i; found = true; }
+      if (/hha/i.test(h)) { hhaIdx = i; found = true; }
+      if (/^(qty|quantity|count|on.?hand|total)/i.test(h)) { qtyIdx = i; found = true; }
+      if (/^(exp|expir|expiry|exp\.?\s*date)/i.test(h)) { expIdx = i; found = true; }
+      if (/^(lot|lot[\s#]|batch)/i.test(h)) { lotIdx = i; found = true; }
+    });
+    if (found) lastHeaderRow = r;
+  }
+  const sampleLines = lines.slice(lastHeaderRow + 1, Math.min(lastHeaderRow + 8, lines.length));
+  function colHasNumbers(idx) {
+    if (idx < 0) return false;
+    return sampleLines.some(line => { const c = splitLine(line); const v = (c[idx] || '').trim(); return /^\d/.test(v); });
+  }
+  if (!colHasNumbers(sfotIdx)) sfotIdx = -1;
+  if (!colHasNumbers(hhaIdx)) { hhaIdx = -1; if (sfotIdx >= 0 && colHasNumbers(sfotIdx + 1)) hhaIdx = sfotIdx + 1; }
+  if (!colHasNumbers(qtyIdx)) qtyIdx = -1;
+  const colInfo = { sfotIdx, hhaIdx, qtyIdx, expIdx, lotIdx, itemIdx };
+  const rows = lines.slice(lastHeaderRow + 1).map(line => {
+    const c = splitLine(line);
+    return {
+      item: c[itemIdx] || '',
+      sfotPar: sfotIdx >= 0 ? parseInt(c[sfotIdx]) || 0 : 0,
+      hhaPar: hhaIdx >= 0 ? parseInt(c[hhaIdx]) || 0 : 0,
+      qty: qtyIdx >= 0 ? parseInt(c[qtyIdx]) || 0 : 0,
+      expiration: expIdx >= 0 ? (c[expIdx] || '').trim() : '',
+      lot: lotIdx >= 0 ? (c[lotIdx] || '').trim() : '',
+    };
+  }).filter(r => r.item);
+  return { rows, colInfo };
+}
+
+function fuzzyMatchLibrary(name, library) {
+  const norm = s => s.toLowerCase().replace(/[^a-z0-9\s]/g, '').trim();
+  const a = norm(name);
+  let best = null, bestScore = 0;
+  for (const lib of library) {
+    const b = norm(lib.name);
+    let score = 0;
+    if (a === b) { score = 1; }
+    else if (a.includes(b) || b.includes(a)) { score = 0.85; }
+    else {
+      const aW = a.split(/\s+/), bW = b.split(/\s+/);
+      const overlap = aW.filter(w => w.length > 2 && bW.some(bw => bw === w || bw.startsWith(w) || w.startsWith(bw))).length;
+      score = overlap / Math.max(aW.length, bW.length) * 0.8;
+    }
+    if (score > bestScore) { best = lib; bestScore = score; }
+  }
+  return bestScore >= 0.5 ? { item: best, score: bestScore } : null;
+}
+
 const SS = {
   expired: { bg: 'var(--color-danger-bg)',  text: 'var(--color-danger-text)',  border: 'var(--color-danger-border)' },
   soon:    { bg: 'var(--color-warning-bg)', text: 'var(--color-warning-text)', border: 'var(--color-warning-border)' },
@@ -1417,6 +1505,7 @@ function LibraryView({ library, stock, categories, navigate, pending }) {
         <h2 style={{fontSize:20,fontWeight:700}}>Library</h2>
         <div style={{display:'flex',gap:8}}>
           <button onClick={()=>navigate('vendorlist')} style={{...btnS,padding:'7px 12px',fontSize:13}}>🏭 Vendors</button>
+          <button onClick={()=>navigate('bulkimport')} style={{...btnS,padding:'7px 12px',fontSize:13}}>📥 Import</button>
           <button onClick={()=>navigate('additem')} style={{...btnP,padding:'7px 14px',fontSize:13}}>+ Add</button>
         </div>
       </div>
@@ -1463,6 +1552,221 @@ function LibraryView({ library, stock, categories, navigate, pending }) {
         })}
         {inactiveCount>0&&<button onClick={()=>setShowInactive(s=>!s)} style={{...btnS,width:'100%',marginTop:8,fontSize:13}}>{showInactive?'Hide':'Show'} {inactiveCount} inactive</button>}
         {visible.length===0&&<EmptyState icon="📦" title={filterNoStock?'All items have stock':'No items'} subtitle={filterNoStock?'Every active item in your library has at least one unit':'Scan an item to add it to your library'} action={filterNoStock?<button onClick={()=>setFilterNoStock(false)} style={{...btnS,padding:'10px 20px'}}>Clear filter</button>:<button onClick={()=>navigate('additem')} style={{...btnG,padding:'10px 20px'}}>+ Add item</button>}/>}
+      </div>
+    </div>
+  );
+}
+
+function BulkImportView({ library, navigate, onSaveLibrary, onSavePendingItem }) {
+  const [step, setStep]           = useState('upload');
+  const [colInfo, setColInfo]     = useState(null);
+  const [matched, setMatched]     = useState([]);
+  const [unmatched, setUnmatched] = useState([]);
+  const [applying, setApplying]   = useState(false);
+  const [done, setDone]           = useState(null);
+  const fileRef = useRef(null);
+
+  function handleFile(e) {
+    const file = e.target.files?.[0]; if (!file) return;
+    const reader = new FileReader();
+    reader.onload = ev => {
+      const { rows, colInfo: ci } = parseBulkCSV(ev.target.result);
+      if (!rows.length) {
+        alert('Could not find an "Item" column, or no data rows found.\n\nMake sure your CSV has a column titled "Item".');
+        e.target.value = ''; return;
+      }
+      const newMatched = [], newUnmatched = [];
+      for (const row of rows) {
+        const match = fuzzyMatchLibrary(row.item, library);
+        if (match) {
+          const lib = match.item;
+          const fields = [];
+          if (ci.sfotIdx >= 0 && row.sfotPar !== (lib.sfotPar || 0))
+            fields.push({ key: 'sfotPar', label: 'SFOT Par', current: lib.sfotPar || 0, incoming: row.sfotPar });
+          if (ci.hhaIdx >= 0 && row.hhaPar !== (lib.hhaPar || 0))
+            fields.push({ key: 'hhaPar', label: 'HHA Par', current: lib.hhaPar || 0, incoming: row.hhaPar });
+          newMatched.push({ row, libItem: lib, fields, checks: new Array(fields.length).fill(true) });
+        } else {
+          newUnmatched.push(row);
+        }
+      }
+      setColInfo(ci);
+      setMatched(newMatched);
+      setUnmatched(newUnmatched);
+      setStep('review');
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  }
+
+  function toggleCheck(mIdx, fIdx) {
+    setMatched(prev => prev.map((m, i) =>
+      i !== mIdx ? m : { ...m, checks: m.checks.map((c, j) => j === fIdx ? !c : c) }
+    ));
+  }
+
+  async function applyChanges() {
+    setApplying(true);
+    let updatedLibrary = [...library];
+    let libUpdated = 0, queued = 0;
+    for (const m of matched) {
+      const updates = {};
+      m.fields.forEach((f, i) => { if (m.checks[i]) updates[f.key] = f.incoming; });
+      if (Object.keys(updates).length) {
+        updatedLibrary = updatedLibrary.map(lib => lib.id === m.libItem.id ? { ...lib, ...updates } : lib);
+        libUpdated++;
+      }
+    }
+    if (libUpdated > 0) await onSaveLibrary(updatedLibrary);
+    for (const row of unmatched) {
+      await onSavePendingItem({
+        id: uid(), photos: [], notes: '', status: 'pending',
+        submittedAt: new Date().toISOString(),
+        prefilled: { name: row.item, sfotPar: row.sfotPar || 0, hhaPar: row.hhaPar || 0 }
+      });
+      queued++;
+    }
+    setDone({ libUpdated, queued });
+    setApplying(false);
+    setStep('done');
+  }
+
+  const withChanges = matched.filter(m => m.fields.length > 0);
+  const noChanges   = matched.filter(m => m.fields.length === 0);
+
+  if (step === 'upload') return (
+    <div style={{paddingBottom:40}}>
+      <TopBar title="Bulk Import" onBack={()=>navigate('library')}/>
+      <div style={{padding:'0 20px'}}>
+        <div style={{background:'var(--color-bg-secondary)',border:'1px solid var(--color-border)',borderRadius:'var(--radius-lg)',padding:16,marginBottom:16}}>
+          <div style={{fontSize:14,fontWeight:600,marginBottom:8}}>Import inventory from CSV</div>
+          <div style={{fontSize:13,color:'var(--color-text-secondary)',lineHeight:1.5,marginBottom:16}}>
+            Upload a CSV with your medication or supply list. Items matched to your library can have PAR levels updated. Items not found will be queued for review.
+          </div>
+          <div style={{fontSize:12,color:'var(--color-text-tertiary)',marginBottom:16,padding:'10px 12px',background:'var(--color-bg)',borderRadius:'var(--radius-sm)',border:'1px solid var(--color-border)'}}>
+            <div style={{fontWeight:600,marginBottom:4}}>Supported columns:</div>
+            <div>• <strong>Item</strong> — item name (required)</div>
+            <div>• <strong>SFOT</strong> — station PAR level</div>
+            <div>• <strong>HHA</strong> — area PAR level</div>
+            <div>• <strong>Qty / Quantity</strong> — on-hand count</div>
+            <div>• <strong>Exp / Expiration</strong> — expiration date</div>
+            <div>• <strong>Lot / Lot#</strong> — lot number</div>
+          </div>
+          <input ref={fileRef} type="file" accept=".csv" onChange={handleFile} style={{display:'none'}}/>
+          <button onClick={()=>fileRef.current?.click()} style={{...btnG,width:'100%',fontSize:14}}>📋 Choose CSV File</button>
+        </div>
+      </div>
+    </div>
+  );
+
+  if (step === 'review') {
+    const hasQtyExp = colInfo?.qtyIdx >= 0 || colInfo?.expIdx >= 0;
+    const totalChanged = withChanges.length;
+    const totalQueued  = unmatched.length;
+    return (
+      <div style={{paddingBottom:40}}>
+        <TopBar
+          title="Review Import"
+          onBack={()=>setStep('upload')}
+          right={
+            <button
+              onClick={applyChanges}
+              disabled={applying||(totalChanged===0&&totalQueued===0)}
+              style={{...btnG,padding:'7px 14px',fontSize:13,opacity:(applying||(totalChanged===0&&totalQueued===0))?0.5:1}}
+            >
+              {applying?'Applying...':'Apply →'}
+            </button>
+          }
+        />
+        <div style={{padding:'0 20px'}}>
+          <div style={{display:'flex',gap:8,marginBottom:16}}>
+            <div style={{flex:1,background:'var(--color-bg-secondary)',border:'1px solid var(--color-border)',borderRadius:'var(--radius-lg)',padding:'12px 14px',textAlign:'center'}}>
+              <div style={{fontSize:22,fontWeight:700}}>{matched.length}</div>
+              <div style={{fontSize:11,color:'var(--color-text-secondary)',marginTop:2}}>Matched</div>
+            </div>
+            <div style={{flex:1,background:'var(--color-bg-secondary)',border:'1px solid var(--color-border)',borderRadius:'var(--radius-lg)',padding:'12px 14px',textAlign:'center'}}>
+              <div style={{fontSize:22,fontWeight:700}}>{unmatched.length}</div>
+              <div style={{fontSize:11,color:'var(--color-text-secondary)',marginTop:2}}>To Queue</div>
+            </div>
+          </div>
+
+          {hasQtyExp&&(
+            <div style={{padding:'10px 12px',background:'var(--color-warning-bg)',border:'1px solid var(--color-warning-border)',borderRadius:'var(--radius-sm)',marginBottom:16,fontSize:12,color:'var(--color-warning-text)'}}>
+              Qty / Exp / Lot columns detected — use Quick Receive to add individual stock counts after import.
+            </div>
+          )}
+
+          {withChanges.length>0&&(
+            <>
+              <div style={{fontSize:11,fontWeight:700,color:'var(--color-text-secondary)',letterSpacing:'0.08em',marginBottom:8}}>UPDATE PAR LEVELS — {withChanges.length} ITEM{withChanges.length!==1?'S':''}</div>
+              {matched.map((m,mIdx)=>{
+                if(m.fields.length===0)return null;
+                return(
+                  <div key={mIdx} style={{background:'var(--color-bg)',border:'1px solid var(--color-border)',borderRadius:'var(--radius-lg)',padding:'12px 14px',marginBottom:8}}>
+                    <div style={{fontWeight:600,fontSize:13,marginBottom:2}}>{m.libItem.name}</div>
+                    {m.row.item.toLowerCase()!==m.libItem.name.toLowerCase()&&(
+                      <div style={{fontSize:11,color:'var(--color-text-tertiary)',marginBottom:8}}>matched "{m.row.item}"</div>
+                    )}
+                    {m.fields.map((f,fIdx)=>(
+                      <label key={fIdx} style={{display:'flex',alignItems:'center',gap:10,padding:'6px 0',cursor:'pointer'}}>
+                        <input type="checkbox" checked={m.checks[fIdx]} onChange={()=>toggleCheck(mIdx,fIdx)} style={{width:16,height:16,cursor:'pointer'}}/>
+                        <span style={{fontSize:13}}>
+                          <span style={{color:'var(--color-text-secondary)'}}>{f.label}: </span>
+                          <span style={{textDecoration:'line-through',color:'var(--color-text-tertiary)',marginRight:4}}>{f.current}</span>
+                          <span style={{fontWeight:600}}>→ {f.incoming}</span>
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                );
+              })}
+            </>
+          )}
+
+          {noChanges.length>0&&(
+            <div style={{fontSize:12,color:'var(--color-text-tertiary)',padding:'8px 0',marginBottom:8}}>
+              {noChanges.length} matched item{noChanges.length!==1?'s':''} already up to date — no changes needed
+            </div>
+          )}
+
+          {unmatched.length>0&&(
+            <>
+              <div style={{fontSize:11,fontWeight:700,color:'var(--color-text-secondary)',letterSpacing:'0.08em',marginBottom:8,marginTop:withChanges.length>0?12:0}}>QUEUE FOR REVIEW — {unmatched.length} ITEM{unmatched.length!==1?'S':''}</div>
+              <div style={{background:'var(--color-bg-secondary)',border:'1px solid var(--color-border)',borderRadius:'var(--radius-lg)',padding:'12px 14px',marginBottom:8}}>
+                <div style={{fontSize:12,color:'var(--color-text-secondary)',marginBottom:10}}>These items weren't found in your library. They'll be added to the upload queue for you to review and confirm.</div>
+                {unmatched.map((row,i)=>(
+                  <div key={i} style={{fontSize:13,padding:'4px 0',borderTop:i>0?'1px solid var(--color-border)':'none',paddingTop:i>0?6:0,marginTop:i>0?6:0}}>
+                    <span>{row.item}</span>
+                    {(row.sfotPar||row.hhaPar)?<span style={{fontSize:11,color:'var(--color-text-tertiary)',marginLeft:8}}>SFOT {row.sfotPar} / HHA {row.hhaPar}</span>:null}
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+
+          {totalChanged===0&&totalQueued===0&&(
+            <div style={{textAlign:'center',padding:'40px 0',color:'var(--color-text-secondary)',fontSize:14}}>
+              All items matched and already up to date — nothing to apply.
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{paddingBottom:40}}>
+      <TopBar title="Import Complete" onBack={()=>navigate('library')}/>
+      <div style={{padding:'0 20px'}}>
+        <div style={{textAlign:'center',padding:'40px 0 32px'}}>
+          <div style={{fontSize:48,marginBottom:16}}>✅</div>
+          <div style={{fontSize:18,fontWeight:700,marginBottom:8}}>Import complete</div>
+          {done?.libUpdated>0&&<div style={{fontSize:14,color:'var(--color-text-secondary)',marginBottom:4}}>{done.libUpdated} library item{done.libUpdated!==1?'s':''} updated</div>}
+          {done?.queued>0&&<div style={{fontSize:14,color:'var(--color-text-secondary)'}}>{done.queued} item{done.queued!==1?'s':''} added to review queue</div>}
+          {done?.libUpdated===0&&done?.queued===0&&<div style={{fontSize:14,color:'var(--color-text-secondary)'}}>Nothing to update — all items were already current.</div>}
+        </div>
+        <button onClick={()=>navigate('library')} style={{...btnG,width:'100%',marginBottom:12}}>Go to Library</button>
+        {done?.queued>0&&<button onClick={()=>navigate('pendingqueue')} style={{...btnS,width:'100%'}}>Go to Upload Queue</button>}
       </div>
     </div>
   );
@@ -2475,6 +2779,7 @@ export default function App() {
       {view==='vendorlist'     &&<VendorListView {...sharedProps} onSaveLibrary={saveLibrary}/>}
       {view==='drugdetail'     &&<DrugDetailView {...sharedProps} libraryId={params.libraryId} onSaveStock={saveStock} onSaveLibrary={saveLibrary}/>}
       {view==='addstock'       &&<AddStockView {...sharedProps} libraryId={params.libraryId} locationId={params.locationId} onSaveStock={saveStock}/>}
+      {view==='bulkimport'     &&<BulkImportView {...sharedProps} onSaveLibrary={saveLibrary} onSavePendingItem={savePendingItem}/>}
       {view==='additem'        &&<AddItemView {...sharedProps} libraryId={null} scanData={params.scanData} capturedPhoto={params.capturedPhoto} onSaveLibrary={saveLibrary} onSaveStock={saveStock}/>}
       {view==='edititem'       &&<AddItemView {...sharedProps} libraryId={params.libraryId} scanData={null} capturedPhoto={null} onSaveLibrary={saveLibrary} onSaveStock={saveStock}/>}
       {view==='quickreceive'   &&<QuickReceiveView {...sharedProps} onSaveStock={saveStock} onAppendStock={appendStock} onSaveLibrary={saveLibrary}/>}
