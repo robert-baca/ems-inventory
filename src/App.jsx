@@ -1145,6 +1145,7 @@ function InventoryView({ library, stock, locations, categories, navigate, onSave
       <div style={{padding:'16px 20px 0',marginBottom:12,display:'flex',justifyContent:'space-between',alignItems:'center'}}>
         <h2 style={{fontSize:20,fontWeight:700}}>Inventory</h2>
         <div style={{display:'flex',gap:8}}>
+          {active.length>0&&<button onClick={()=>{if(!window.confirm(`Delete all ${active.length} stock units? This cannot be undone.`))return;onSaveStock(stock.filter(s=>s.status!=='active'));}} style={{...btnS,padding:'7px 12px',fontSize:13,color:'var(--color-danger-text)',borderColor:'var(--color-danger-border)'}}>🗑 Delete All</button>}
           <button onClick={()=>navigate('addstock',{})} style={{...btnG,padding:'7px 14px',fontSize:13}}>+ Add Stock</button>
         </div>
       </div>
@@ -1485,7 +1486,7 @@ function AddStockView({ libraryId, locationId, library, stock, locations, naviga
   return null;
 }
 
-function LibraryView({ library, stock, categories, navigate, pending }) {
+function LibraryView({ library, stock, categories, navigate, pending, onSaveLibrary, onSaveStock }) {
   const [search,setSearch]=useState('');
   const [showInactive,setShowInactive]=useState(false);
   const [filterNoStock,setFilterNoStock]=useState(false);
@@ -1504,6 +1505,7 @@ function LibraryView({ library, stock, categories, navigate, pending }) {
       <div style={{padding:'16px 20px 0',marginBottom:16,display:'flex',justifyContent:'space-between',alignItems:'center'}}>
         <h2 style={{fontSize:20,fontWeight:700}}>Library</h2>
         <div style={{display:'flex',gap:8}}>
+          {library.length>0&&<button onClick={()=>{if(!window.confirm(`Delete all ${library.length} library items and all their stock? This cannot be undone.`))return;onSaveStock([]);onSaveLibrary([]);}} style={{...btnS,padding:'7px 12px',fontSize:13,color:'var(--color-danger-text)',borderColor:'var(--color-danger-border)'}}>🗑 Delete All</button>}
           <button onClick={()=>navigate('vendorlist')} style={{...btnS,padding:'7px 12px',fontSize:13}}>🏭 Vendors</button>
           <button onClick={()=>navigate('bulkimport')} style={{...btnS,padding:'7px 12px',fontSize:13}}>📥 Import</button>
           <button onClick={()=>navigate('additem')} style={{...btnP,padding:'7px 14px',fontSize:13}}>+ Add</button>
@@ -2775,7 +2777,7 @@ export default function App() {
       {view==='map'            &&<MapView {...sharedProps} mapData={mapData} onSaveMap={saveMap} onSaveLocations={saveLocations}/>}
       {view==='locationdetail' &&<LocationDetailView {...sharedProps} locationId={params.locationId} onSaveStock={saveStock}/>}
       {view==='inventory'      &&<InventoryView {...sharedProps} onSaveCategories={saveCategories} onSaveStock={saveStock}/>}
-      {view==='library'        &&<LibraryView {...sharedProps}/>}
+      {view==='library'        &&<LibraryView {...sharedProps} onSaveLibrary={saveLibrary} onSaveStock={saveStock}/>}
       {view==='vendorlist'     &&<VendorListView {...sharedProps} onSaveLibrary={saveLibrary}/>}
       {view==='drugdetail'     &&<DrugDetailView {...sharedProps} libraryId={params.libraryId} onSaveStock={saveStock} onSaveLibrary={saveLibrary}/>}
       {view==='addstock'       &&<AddStockView {...sharedProps} libraryId={params.libraryId} locationId={params.locationId} onSaveStock={saveStock}/>}
