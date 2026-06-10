@@ -1,8 +1,12 @@
 {
   "buildCommand": "vite build",
   "outputDirectory": "dist",
+  "redirects": [
+    { "source": "/", "destination": "/inventory", "permanent": false }
+  ],
   "rewrites": [
+    { "source": "/inventory/assets/(.*)", "destination": "/assets/$1" },
     { "source": "/api/(.*)", "destination": "/api/$1" },
-    { "source": "/(.*)", "destination": "/index.html" }
+    { "source": "/inventory(.*)", "destination": "/index.html" }
   ]
 }
