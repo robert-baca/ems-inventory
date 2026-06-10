@@ -263,6 +263,8 @@ const api = {
   getSpreadsheet:    ()    => api.get('spreadsheet'),
   saveSpreadsheet:   rows  => api.post('spreadsheet', { rows }),
   clearSpreadsheet:  ()    => api.post('spreadsheet', { clear: true }),
+  getSettings:       ()    => api.get('settings'),
+  saveSettings:      data  => api.post('settings', data),
 };
 
 function Badge({ type, label }) {
@@ -314,6 +316,70 @@ function EmptyState({ icon = '📋', title, subtitle, action }) {
 
 function Spinner() {
   return <div style={{ width: 40, height: 40, border: '3px solid var(--color-border)', borderTopColor: 'var(--color-text)', borderRadius: '50%', animation: 'spin 0.8s linear infinite', margin: '0 auto' }} />;
+}
+
+async function hashPin(pin) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(pin));
+  return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2,'0')).join('');
+}
+
+function PinLoginView({ onUnlock, pinHash }) {
+  const [digits, setDigits] = useState('');
+  const [shake, setShake] = useState(false);
+  const [error, setError] = useState('');
+
+  async function check(d) {
+    const h = await hashPin(d);
+    if (h === pinHash) {
+      sessionStorage.setItem('ems-inv-auth', h);
+      onUnlock();
+    } else {
+      setShake(true);
+      setError('Incorrect PIN');
+      setTimeout(() => { setShake(false); setDigits(''); setError(''); }, 700);
+    }
+  }
+
+  function press(k) {
+    if (shake) return;
+    if (k === '⌫') { setDigits(d => d.slice(0, -1)); return; }
+    const next = digits + k;
+    if (next.length > 4) return;
+    setDigits(next);
+    if (next.length === 4) check(next);
+  }
+
+  useEffect(() => {
+    function onKey(e) {
+      if (e.key >= '0' && e.key <= '9') press(e.key);
+      else if (e.key === 'Backspace') press('⌫');
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  const keys = ['1','2','3','4','5','6','7','8','9','','0','⌫'];
+
+  return (
+    <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: 'var(--color-bg)', gap: 28, padding: '2rem' }}>
+      <div style={{ textAlign: 'center' }}>
+        <div style={{ fontSize: 44, marginBottom: 10 }}>🔒</div>
+        <div style={{ fontSize: 20, fontWeight: 700 }}>EMS Inventory</div>
+        <div style={{ fontSize: 13, color: 'var(--color-text-secondary)', marginTop: 4 }}>Enter PIN to continue</div>
+      </div>
+      <div style={{ display: 'flex', gap: 14, animation: shake ? 'shake 0.4s ease' : 'none' }}>
+        {[0,1,2,3].map(i => (
+          <div key={i} style={{ width: 13, height: 13, borderRadius: '50%', background: i < digits.length ? 'var(--color-text)' : 'var(--color-border)', transition: 'background 0.12s' }} />
+        ))}
+      </div>
+      {error && <div style={{ fontSize: 13, color: 'var(--color-danger-text)', marginTop: -12 }}>{error}</div>}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 76px)', gap: 10 }}>
+        {keys.map((k, i) => (
+          <button key={i} onClick={() => k && press(k)} disabled={!k || shake} style={{ height: 76, borderRadius: 'var(--radius-lg)', border: k ? '1px solid var(--color-border)' : 'none', background: k ? 'var(--color-bg)' : 'transparent', cursor: k ? 'pointer' : 'default', fontSize: k === '⌫' ? 22 : 24, fontWeight: 400, fontFamily: 'var(--font)', color: 'var(--color-text)', visibility: k ? 'visible' : 'hidden', boxShadow: k ? '0 1px 3px rgba(0,0,0,0.08)' : 'none' }}>{k}</button>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 function ExpirationInput({ value, onChange, label }) {
@@ -2132,14 +2198,45 @@ function OrderReportView({ library, stock, categories, navigate }) {
   );
 }
 
-function SettingsView({ library, stock, locations, categories, templates, navigate, onSaveLocations, onSaveCategories, onSaveTemplates, onSaveStock }) {
+function SettingsView({ library, stock, locations, categories, templates, navigate, onSaveLocations, onSaveCategories, onSaveTemplates, onSaveStock, appSettings, onSaveSettings }) {
   const [tab,setTab]=useState('locations');
+  const [pinForm,setPinForm]=useState(null); // null | 'set' | 'change' | 'verify-remove'
+  const [pinA,setPinA]=useState('');
+  const [pinB,setPinB]=useState('');
+  const [pinCurrent,setPinCurrent]=useState('');
+  const [pinError,setPinError]=useState('');
+
+  async function submitSetPin() {
+    if(pinA.length<4){setPinError('PIN must be 4 digits');return;}
+    if(!/^\d+$/.test(pinA)){setPinError('Digits only');return;}
+    if(pinA!==pinB){setPinError('PINs do not match');return;}
+    if(pinForm==='change'){
+      const curHash=await hashPin(pinCurrent);
+      if(curHash!==appSettings.pinHash){setPinError('Current PIN is incorrect');return;}
+    }
+    const h=await hashPin(pinA);
+    await onSaveSettings({...appSettings,pinHash:h});
+    sessionStorage.setItem('ems-inv-auth',h);
+    setPinForm(null);setPinA('');setPinB('');setPinCurrent('');setPinError('');
+  }
+
+  async function submitRemovePin() {
+    const curHash=await hashPin(pinCurrent);
+    if(curHash!==appSettings.pinHash){setPinError('Incorrect PIN');return;}
+    const updated={...appSettings};delete updated.pinHash;
+    await onSaveSettings(updated);
+    sessionStorage.removeItem('ems-inv-auth');
+    setPinForm(null);setPinCurrent('');setPinError('');
+  }
+
+  const pinInput=(placeholder,val,setter)=><input type="password" inputMode="numeric" maxLength={4} placeholder={placeholder} value={val} onChange={e=>setter(e.target.value.replace(/\D/g,'').slice(0,4))} style={{marginBottom:8,letterSpacing:'0.3em',fontSize:18,textAlign:'center'}}/>;
+
   return(
     <div style={{paddingBottom:40}}>
       <TopBar title="Settings" onBack={()=>navigate(-1)}/>
       <div style={{padding:'0 20px'}}>
         <div style={{display:'flex',gap:0,marginBottom:16,borderBottom:'1px solid var(--color-border)'}}>
-          {[['locations','Locations'],['categories','Categories'],['templates','Templates']].map(([id,label])=><button key={id} onClick={()=>setTab(id)} style={{flex:1,padding:'10px',border:'none',borderBottom:tab===id?'2px solid var(--color-text)':'2px solid transparent',background:'transparent',color:tab===id?'var(--color-text)':'var(--color-text-secondary)',fontWeight:tab===id?600:400,fontSize:13,cursor:'pointer',fontFamily:'var(--font)',marginBottom:-1}}>{label}</button>)}
+          {[['locations','Locations'],['categories','Categories'],['templates','Templates'],['security','Security']].map(([id,label])=><button key={id} onClick={()=>{setTab(id);setPinForm(null);setPinError('');}} style={{flex:1,padding:'10px',border:'none',borderBottom:tab===id?'2px solid var(--color-text)':'2px solid transparent',background:'transparent',color:tab===id?'var(--color-text)':'var(--color-text-secondary)',fontWeight:tab===id?600:400,fontSize:13,cursor:'pointer',fontFamily:'var(--font)',marginBottom:-1}}>{label}</button>)}
         </div>
         {tab==='locations'&&<>
           {locations.map(loc=><div key={loc.id} style={{display:'flex',alignItems:'center',gap:12,padding:'11px 14px',background:'var(--color-bg)',border:'1px solid var(--color-border)',borderRadius:'var(--radius-lg)',marginBottom:8}}>
@@ -2162,6 +2259,37 @@ function SettingsView({ library, stock, locations, categories, templates, naviga
           {templates.length===0&&<EmptyState icon="📋" title="No templates yet" subtitle="Create a template to quickly populate new bags"/>}
           {templates.map(tmpl=>{const secs=migrateSections(tmpl);const totalItems=secs.reduce((s,sec)=>s+(sec.items?.length||0),0);return<div key={tmpl.id} onClick={()=>navigate('edittemplate',{templateId:tmpl.id})} style={{display:'flex',alignItems:'center',gap:12,padding:'12px 14px',background:'var(--color-bg)',border:'1px solid var(--color-border)',borderRadius:'var(--radius-lg)',marginBottom:8,cursor:'pointer'}}><div style={{flex:1}}><div style={{fontWeight:600,fontSize:14}}>{tmpl.name}</div><div style={{fontSize:12,color:'var(--color-text-secondary)',marginTop:2}}>{secs.length} section{secs.length!==1?'s':''} · {totalItems} items</div></div><span style={{color:'var(--color-text-tertiary)',fontSize:18}}>›</span></div>;})}
           <button onClick={()=>{const name=prompt('Template name:');if(!name)return;onSaveTemplates([...templates,{id:uid(),name,items:[]}]);}} style={{...btnS,width:'100%',marginTop:8}}>+ Add template</button>
+        </>}
+        {tab==='security'&&<>
+          <div style={{padding:'14px',background:'var(--color-bg)',border:'1px solid var(--color-border)',borderRadius:'var(--radius-lg)',marginBottom:12}}>
+            <div style={{fontSize:13,fontWeight:600,marginBottom:2}}>PIN Lock</div>
+            <div style={{fontSize:12,color:'var(--color-text-secondary)'}}>{appSettings?.pinHash?'PIN is enabled — required on every new session.':'No PIN set — anyone can access the app.'}</div>
+          </div>
+          {!pinForm&&<>
+            {!appSettings?.pinHash&&<button onClick={()=>{setPinForm('set');setPinA('');setPinB('');setPinError('');}} style={{...btnS,width:'100%',marginBottom:8}}>Set PIN</button>}
+            {appSettings?.pinHash&&<button onClick={()=>{setPinForm('change');setPinA('');setPinB('');setPinCurrent('');setPinError('');}} style={{...btnS,width:'100%',marginBottom:8}}>Change PIN</button>}
+            {appSettings?.pinHash&&<button onClick={()=>{setPinForm('verify-remove');setPinCurrent('');setPinError('');}} style={{...btnS,width:'100%',color:'var(--color-danger-text)',borderColor:'var(--color-danger-border)'}}>Remove PIN</button>}
+          </>}
+          {(pinForm==='set'||pinForm==='change')&&<div style={{background:'var(--color-bg-secondary)',borderRadius:'var(--radius-lg)',padding:16}}>
+            <div style={{fontSize:13,fontWeight:600,marginBottom:12}}>{pinForm==='set'?'Set a new PIN':'Change PIN'}</div>
+            {pinForm==='change'&&pinInput('Current PIN',pinCurrent,setPinCurrent)}
+            {pinInput('New PIN (4 digits)',pinA,setPinA)}
+            {pinInput('Confirm new PIN',pinB,setPinB)}
+            {pinError&&<div style={{fontSize:12,color:'var(--color-danger-text)',marginBottom:8}}>{pinError}</div>}
+            <div style={{display:'flex',gap:8}}>
+              <button onClick={()=>{setPinForm(null);setPinError('');}} style={{...btnS,flex:1}}>Cancel</button>
+              <button onClick={submitSetPin} style={{...btnP,flex:1}}>{pinForm==='set'?'Set PIN':'Update PIN'}</button>
+            </div>
+          </div>}
+          {pinForm==='verify-remove'&&<div style={{background:'var(--color-bg-secondary)',borderRadius:'var(--radius-lg)',padding:16}}>
+            <div style={{fontSize:13,fontWeight:600,marginBottom:12}}>Confirm current PIN to remove</div>
+            {pinInput('Current PIN',pinCurrent,setPinCurrent)}
+            {pinError&&<div style={{fontSize:12,color:'var(--color-danger-text)',marginBottom:8}}>{pinError}</div>}
+            <div style={{display:'flex',gap:8}}>
+              <button onClick={()=>{setPinForm(null);setPinError('');}} style={{...btnS,flex:1}}>Cancel</button>
+              <button onClick={submitRemovePin} style={{...btnS,flex:1,color:'var(--color-danger-text)',borderColor:'var(--color-danger-border)'}}>Remove PIN</button>
+            </div>
+          </div>}
         </>}
       </div>
     </div>
@@ -3062,6 +3190,8 @@ export default function App() {
   const [pending,setPending]=useState([]);
   const [spreadsheet,setSpreadsheet]=useState([]);
   const [loading,setLoading]=useState(true);
+  const [locked,setLocked]=useState(false);
+  const [appSettings,setAppSettings]=useState({});
   const [saveStatus,setSaveStatus]=useState('');
   const [navStack,setNavStack]=useState([{view:'home',params:{}}]);
   const isDesktop=useIsDesktop();
@@ -3077,10 +3207,10 @@ export default function App() {
   function navigate(view,params={}){if(view===-1){setNavStack(prev=>prev.length>1?prev.slice(0,-1):prev);return;}window.history.pushState({idx:navStack.length},'');setNavStack(prev=>[...prev,{view,params}]);}
 
   useEffect(()=>{
-    Promise.allSettled([api.getLibrary(),api.getStock(),api.getLocations(),api.getCategories(),api.getTemplates(),api.getMap(),api.getPending(),api.getSpreadsheet()])
-      .then(([libR,stkR,locsR,catsR,tmplsR,mapR,pendR,sheetR])=>{
+    Promise.allSettled([api.getLibrary(),api.getStock(),api.getLocations(),api.getCategories(),api.getTemplates(),api.getMap(),api.getPending(),api.getSpreadsheet(),api.getSettings()])
+      .then(([libR,stkR,locsR,catsR,tmplsR,mapR,pendR,sheetR,settR])=>{
         const v=r=>r.status==='fulfilled'?r.value:null;
-        const lib=v(libR),stk=v(stkR),locs=v(locsR),cats=v(catsR),tmpls=v(tmplsR),map=v(mapR),pend=v(pendR),sheet=v(sheetR);
+        const lib=v(libR),stk=v(stkR),locs=v(locsR),cats=v(catsR),tmpls=v(tmplsR),map=v(mapR),pend=v(pendR),sheet=v(sheetR),sett=v(settR)||{};
         if(Array.isArray(lib))setLibrary(lib);
         if(Array.isArray(stk))setStock(stk);
         setLocations(Array.isArray(locs)&&locs.length?locs:DEFAULT_LOCATIONS);
@@ -3089,6 +3219,8 @@ export default function App() {
         if(map&&!Array.isArray(map)&&typeof map==='object'&&'rooms'in map)setMapData(map);
         if(Array.isArray(pend))setPending(pend);
         if(Array.isArray(sheet))setSpreadsheet(sheet);
+        setAppSettings(sett);
+        if(sett.pinHash&&sessionStorage.getItem('ems-inv-auth')!==sett.pinHash)setLocked(true);
         setLoading(false);
       });
   },[]);
@@ -3143,6 +3275,7 @@ export default function App() {
   const saveCategories=data=>persist(setCategories,data,api.saveCategories);
   const saveTemplates =data=>persist(setTemplates, data,api.saveTemplates);
   const saveMap       =data=>persist(setMapData,   data,api.saveMap);
+  const saveAppSettings=async data=>{setAppSettings(data);try{await api.saveSettings(data);}catch{}};
 
   const appendStock=async entries=>{try{await api.post('stock',{entries});const updated=await api.getStock();if(Array.isArray(updated))setStock(updated);setSaveStatus('Saved ✓');setTimeout(()=>setSaveStatus(''),2000);}catch{setSaveStatus('Save failed');}};
 
@@ -3162,9 +3295,10 @@ export default function App() {
   },[]);
 
   if(loading)return(<div style={{display:'flex',alignItems:'center',justifyContent:'center',height:'100vh',flexDirection:'column',gap:16}}><Spinner/><div style={{fontSize:14,color:'var(--color-text-secondary)'}}>Loading EMS Inventory...</div></div>);
+  if(locked)return(<PinLoginView pinHash={appSettings.pinHash} onUnlock={()=>setLocked(false)}/>);
 
   const pendingCount=pending.filter(p=>p.status==='pending').length;
-  const sharedProps={library,stock,locations,categories,templates,navigate,pending,spreadsheet};
+  const sharedProps={library,stock,locations,categories,templates,navigate,pending,spreadsheet,appSettings};
 
   return(
     <div style={{width:'100%',maxWidth:isDesktop&&view==='map'?'100%':680,paddingBottom:72,background:'var(--color-bg)',minHeight:'100vh',margin:'0 auto',boxShadow:isDesktop?'0 0 0 1px rgba(0,0,0,0.06)':undefined}}>
@@ -3186,7 +3320,7 @@ export default function App() {
       {view==='pendingqueue'   &&<PendingQueueView {...sharedProps} onSaveSpreadsheet={saveSpreadsheet} onSavePendingItem={savePendingItem}/>}
       {view==='reviewpending'  &&<ReviewPendingItemView {...sharedProps} pendingId={params.pendingId} onSaveLibrary={saveLibrary} onSaveStock={saveStock} onSavePendingItem={savePendingItem}/>}
       {view==='orderreport'    &&<OrderReportView {...sharedProps}/>}
-      {view==='settings'       &&<SettingsView {...sharedProps} onSaveLocations={saveLocations} onSaveCategories={saveCategories} onSaveTemplates={saveTemplates} onSaveStock={saveStock}/>}
+      {view==='settings'       &&<SettingsView {...sharedProps} onSaveLocations={saveLocations} onSaveCategories={saveCategories} onSaveTemplates={saveTemplates} onSaveStock={saveStock} onSaveSettings={saveAppSettings}/>}
       {view==='edittemplate'   &&<TemplateEditorView {...sharedProps} templateId={params.templateId} onSaveTemplates={saveTemplates}/>}
       {view==='bagcheck'       &&<BagCheckView {...sharedProps} onSaveLocations={saveLocations}/>}
       {view==='bagchecksession'&&<BagCheckSessionView {...sharedProps} locationId={params.locationId} templateId={params.templateId}/>}
