@@ -4,3 +4,6 @@ dist/
 data/inventory.json
 
 .vercel
+
+.wrangler/
+.dev.vars
